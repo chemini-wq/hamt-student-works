@@ -54,6 +54,7 @@ input:not([type=checkbox]),select,textarea{width:100%;min-height:48px;padding:10
 .note{background:#ffe9e3;border-radius:12px;padding:12px 14px;white-space:pre-wrap}
 dl{margin:0;display:grid;gap:8px}dt{font-weight:700}dd{margin:0;color:var(--mute);white-space:pre-wrap}
 .sthead{margin:0 0 16px}
+.picks{border:1.5px solid var(--line);border-radius:12px;padding:10px 14px 14px;margin:0;display:grid;gap:4px}.picks legend{font-weight:600;font-size:15px;padding:0 4px}.picks .ck{min-height:36px;align-items:center}
 .memo{grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 @media(max-width:480px){.memo{grid-template-columns:minmax(0,1fr)}}
 dialog{border:0;border-radius:22px;padding:0;width:min(94vw,620px);max-height:92vh;color:inherit}dialog::backdrop{background:rgba(20,35,63,.6)}
@@ -129,6 +130,7 @@ function demoStore(){
     async listAll(){ return c(works); },
     async save(d,id){ const t = Date.now(); if (id) Object.assign(works.find(w => w.id===id), d, {status:'pending',updatedAt:t}); else works.push({...d,id:String(seq++),uid:user.uid,email:user.email,status:'pending',note:'',createdAt:t,updatedAt:t}); },
     async remove(id){ works.splice(works.findIndex(w => w.id===id),1); pub.delete(id); },
+    async removeMany(ids){ for (const id of ids) await this.remove(id); },
     async review(w,status,note,down){ Object.assign(works.find(x => x.id===w.id),{status,note}); if (status==='approved') pub.set(w.id,{id:w.id,...pick(w)}); if (down) pub.delete(w.id); },
     async listStudents(){ return c(studs); },
     async addStudents(a){ a.forEach(s => { studs = studs.filter(x => x.email!==s.email).concat(s); }); },
@@ -161,6 +163,7 @@ async function fireStore(){
     listAll(){ return rows(col('works')); },
     save(d,id){ const t = F.serverTimestamp(); return id ? F.updateDoc(ref('works',id),{...d,status:'pending',updatedAt:t}) : F.addDoc(col('works'),{...d,uid:user.uid,email:user.email,status:'pending',note:'',createdAt:t,updatedAt:t}); },
     remove(id){ return drop([id]); },
+    removeMany(ids){ return drop(ids); },
     /* 선생님이 본 내용과 지금 저장된 내용이 같을 때만 처리한다 */
     review(w,status,note,down){ return F.runTransaction(db, async t => {
       const s = await t.get(ref('works',w.id));
@@ -265,7 +268,11 @@ function adminPage(){
     <label class="f">학생에게 남길 의견<textarea id="n_${esc(w.id)}" maxlength="500" placeholder="돌려보낼 때는 고칠 점을 적어 주세요.">${esc(w.note)}</textarea></label>
     <div class="row">${link(w,'작품 열어 보기')}${w.status!=='approved'?'<button class="btn" data-rv="approved">승인하고 공개</button>':''}<button class="btn" data-rv="returned">수정 요청</button>${isPub(w.id)?'<button class="btn warn" data-rv="down">공개 내리기</button>':''}<button class="btn warn" data-del="${esc(w.id)}">삭제</button></div></article>`;
   const works = l => `<div class="list">${l.map(row).join('') || '<div class="empty"><h3>확인할 작품이 없습니다</h3></div>'}</div>`;
-  const stu = () => `<div class="two"><form id="sf" class="panel" novalidate><h3>학생 등록</h3><label class="f">구글 계정<small>한 줄에 한 명씩, 쉼표 뒤에 선생님만 볼 메모를 적습니다.</small><textarea id="s_list" rows="6" placeholder="student1@gmail.com, 1반 3번"></textarea></label><label class="ck"><input type="checkbox" id="s_ok"><span>적은 학생 모두 보호자 동의서를 받아 확인했습니다.</span></label><p class="msg" id="smsg" role="alert"></p><div class="row"><button class="btn fill" type="submit">등록하기</button></div></form><div class="list">${studs.map(s => `<div class="item"><b>${esc(s.email)}</b><p class="mute">동의 확인일 ${esc(s.consentDate)}</p><form class="memo" data-memo="${esc(s.email)}"><label class="f">메모<small>선생님만 볼 수 있습니다.</small><input maxlength="100" autocomplete="off" placeholder="예: 1반 3번, 달의 위상 게임 제작" value="${esc(s.label)}"></label><button class="btn" type="submit">메모 저장</button></form><div class="row"><button class="btn warn" data-sdel="${esc(s.email)}">명단과 작품 삭제</button></div></div>`).join('') || '<div class="empty"><h3>등록한 학생이 없습니다</h3></div>'}</div></div>`;
+  const pickList = email => {
+    const l = all.filter(w => w.email===email);
+    return l.length ? `<fieldset class="picks"><legend>올린 작품 ${l.length}개</legend>${l.map(w => `<label class="ck"><input type="checkbox" value="${esc(w.id)}"><span>${esc(w.title)} <span class="mute">${STATUS[w.status]||''}${w.status!=='approved'&&isPub(w.id)?', 이전 내용 공개 중':''}</span></span></label>`).join('')}<div class="row"><button class="btn warn" type="button" data-pdel disabled>선택한 작품 삭제</button></div></fieldset>` : '<p class="mute">올린 작품이 없습니다.</p>';
+  };
+  const stu = () => `<div class="two"><form id="sf" class="panel" novalidate><h3>학생 등록</h3><label class="f">구글 계정<small>한 줄에 한 명씩, 쉼표 뒤에 메모를 적습니다.</small><textarea id="s_list" rows="6" placeholder="student1@gmail.com, 1반 3번"></textarea></label><label class="ck"><input type="checkbox" id="s_ok"><span>적은 학생 모두 보호자 동의서를 받아 확인했습니다.</span></label><p class="msg" id="smsg" role="alert"></p><div class="row"><button class="btn fill" type="submit">등록하기</button></div></form><div class="list">${studs.map(s => `<div class="item"><b>${esc(s.email)}</b><p class="mute">동의 확인일 ${esc(s.consentDate)}</p><form class="memo" data-memo="${esc(s.email)}"><label class="f">메모<small>다른 학생에게는 보이지 않습니다.</small><input maxlength="100" autocomplete="off" placeholder="예: 1반 3번, 달의 위상 게임 제작" value="${esc(s.label)}"></label><button class="btn" type="submit">메모 저장</button></form>${pickList(s.email)}<div class="row"><button class="btn warn" data-sdel="${esc(s.email)}">학생과 모든 작품 삭제</button></div></div>`).join('') || '<div class="empty"><h3>등록한 학생이 없습니다</h3></div>'}</div></div>`;
   return `<div class="wrap page"><h2 class="sthead">선생님 관리</h2>${tabs}${atab==='students' ? stu() : works(atab==='pending' ? wait : [...all].reverse())}</div>`;
 }
 
@@ -295,6 +302,10 @@ document.addEventListener('click', async e => {
   else if (d.tab) { atab = d.tab; page(adminPage()); }
   else if (d.edit) { editing = mine.find(w => w.id===d.edit); page(myPage()); $('formBox').scrollIntoView({block:'start'}); $('w_title').focus(); }
   else if (d.del) { if (await ask('이 작품을 삭제할까요? 공개된 내용도 함께 사라지며 되돌릴 수 없습니다.','삭제')) act(b, () => S.remove(d.del), '삭제했습니다'); }
+  else if ('pdel' in d) {
+    const ids = [...b.closest('.picks').querySelectorAll('input:checked')].map(x => x.value), names = ids.map(id => `‘${all.find(w => w.id===id).title}’`).join(', ');
+    if (ids.length && await ask(`${names} ${ids.length}개 작품을 삭제할까요? 공개된 내용도 함께 사라지며 되돌릴 수 없습니다. 학생은 명단에 남습니다.`,'선택한 작품 삭제')) act(b, () => S.removeMany(ids), `${ids.length}개를 삭제했습니다`);
+  }
   else if (d.sdel) { if (await ask(`${d.sdel} 학생을 명단에서 빼고 올린 작품을 모두 삭제할까요? 되돌릴 수 없습니다.`,'모두 삭제')) act(b, () => S.removeStudent(d.sdel), '삭제했습니다'); }
   else if (d.rv) {
     const w = all.find(x => x.id===b.closest('[data-id]').dataset.id), n = $('n_'+w.id), note = n.value.trim();
@@ -303,6 +314,11 @@ document.addEventListener('click', async e => {
   }
 });
 document.addEventListener('input', e => { if (e.target.id==='q') { q = e.target.value; drawWorks(); } });
+document.addEventListener('change', e => {
+  const f = e.target.closest('.picks'); if (!f) return;
+  const n = f.querySelectorAll('input:checked').length, b = f.querySelector('[data-pdel]');
+  b.disabled = !n; b.textContent = n ? `선택한 작품 ${n}개 삭제` : '선택한 작품 삭제';
+});
 document.addEventListener('submit', e => {
   e.preventDefault();
   const btn = e.target.querySelector('[type=submit]');
