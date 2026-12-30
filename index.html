@@ -54,6 +54,8 @@ input:not([type=checkbox]),select,textarea{width:100%;min-height:48px;padding:10
 .note{background:#ffe9e3;border-radius:12px;padding:12px 14px;white-space:pre-wrap}
 dl{margin:0;display:grid;gap:8px}dt{font-weight:700}dd{margin:0;color:var(--mute);white-space:pre-wrap}
 .sthead{margin:0 0 16px}
+.memo{grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+@media(max-width:480px){.memo{grid-template-columns:minmax(0,1fr)}}
 dialog{border:0;border-radius:22px;padding:0;width:min(94vw,620px);max-height:92vh;color:inherit}dialog::backdrop{background:rgba(20,35,63,.6)}
 .big .in{padding:22px 24px 24px;display:grid;gap:12px}
 #toast{position:fixed;left:50%;bottom:22px;translate:-50% 0;background:var(--ink);color:#fff;padding:12px 20px;border-radius:12px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;max-width:92vw}#toast.on{opacity:1}
@@ -130,6 +132,7 @@ function demoStore(){
     async review(w,status,note,down){ Object.assign(works.find(x => x.id===w.id),{status,note}); if (status==='approved') pub.set(w.id,{id:w.id,...pick(w)}); if (down) pub.delete(w.id); },
     async listStudents(){ return c(studs); },
     async addStudents(a){ a.forEach(s => { studs = studs.filter(x => x.email!==s.email).concat(s); }); },
+    async setMemo(email,label){ studs.find(s => s.email===email).label = label; },
     async removeStudent(email){ studs = studs.filter(s => s.email!==email); for (const w of works.filter(w => w.email===email)) await this.remove(w.id); },
   };
 }
@@ -168,6 +171,7 @@ async function fireStore(){
     }); },
     async listStudents(){ return (await F.getDocs(col('students'))).docs.map(d => ({...d.data(), email:d.id})); },
     async addStudents(a){ const b = F.writeBatch(db); a.forEach(({email,...r}) => b.set(ref('students',email),r)); await b.commit(); },
+    setMemo(email,label){ return F.updateDoc(ref('students',email),{label}); },
     async removeStudent(email){ const w = await F.getDocs(F.query(col('works'),F.where('email','==',email))); await drop(w.docs.map(d => d.id)); await F.deleteDoc(ref('students',email)); },
   };
 }
@@ -261,7 +265,7 @@ function adminPage(){
     <label class="f">학생에게 남길 의견<textarea id="n_${esc(w.id)}" maxlength="500" placeholder="돌려보낼 때는 고칠 점을 적어 주세요.">${esc(w.note)}</textarea></label>
     <div class="row">${link(w,'작품 열어 보기')}${w.status!=='approved'?'<button class="btn" data-rv="approved">승인하고 공개</button>':''}<button class="btn" data-rv="returned">수정 요청</button>${isPub(w.id)?'<button class="btn warn" data-rv="down">공개 내리기</button>':''}<button class="btn warn" data-del="${esc(w.id)}">삭제</button></div></article>`;
   const works = l => `<div class="list">${l.map(row).join('') || '<div class="empty"><h3>확인할 작품이 없습니다</h3></div>'}</div>`;
-  const stu = () => `<div class="two"><form id="sf" class="panel" novalidate><h3>학생 등록</h3><label class="f">구글 계정<small>한 줄에 한 명씩, 쉼표 뒤에 선생님만 볼 메모를 적습니다.</small><textarea id="s_list" rows="6" placeholder="student1@gmail.com, 1반 3번"></textarea></label><label class="ck"><input type="checkbox" id="s_ok"><span>적은 학생 모두 보호자 동의서를 받아 확인했습니다.</span></label><p class="msg" id="smsg" role="alert"></p><div class="row"><button class="btn fill" type="submit">등록하기</button></div></form><div class="list">${studs.map(s => `<div class="item"><b>${esc(s.email)}</b><p class="mute">${esc(s.label||'메모 없음')}, 동의 확인일 ${esc(s.consentDate)}</p><div class="row"><button class="btn warn" data-sdel="${esc(s.email)}">명단과 작품 삭제</button></div></div>`).join('') || '<div class="empty"><h3>등록한 학생이 없습니다</h3></div>'}</div></div>`;
+  const stu = () => `<div class="two"><form id="sf" class="panel" novalidate><h3>학생 등록</h3><label class="f">구글 계정<small>한 줄에 한 명씩, 쉼표 뒤에 선생님만 볼 메모를 적습니다.</small><textarea id="s_list" rows="6" placeholder="student1@gmail.com, 1반 3번"></textarea></label><label class="ck"><input type="checkbox" id="s_ok"><span>적은 학생 모두 보호자 동의서를 받아 확인했습니다.</span></label><p class="msg" id="smsg" role="alert"></p><div class="row"><button class="btn fill" type="submit">등록하기</button></div></form><div class="list">${studs.map(s => `<div class="item"><b>${esc(s.email)}</b><p class="mute">동의 확인일 ${esc(s.consentDate)}</p><form class="memo" data-memo="${esc(s.email)}"><label class="f">메모<small>선생님만 볼 수 있습니다.</small><input maxlength="100" autocomplete="off" placeholder="예: 1반 3번, 달의 위상 게임 제작" value="${esc(s.label)}"></label><button class="btn" type="submit">메모 저장</button></form><div class="row"><button class="btn warn" data-sdel="${esc(s.email)}">명단과 작품 삭제</button></div></div>`).join('') || '<div class="empty"><h3>등록한 학생이 없습니다</h3></div>'}</div></div>`;
   return `<div class="wrap page"><h2 class="sthead">선생님 관리</h2>${tabs}${atab==='students' ? stu() : works(atab==='pending' ? wait : [...all].reverse())}</div>`;
 }
 
@@ -309,8 +313,14 @@ document.addEventListener('submit', e => {
     if (bad) return $(bad[0]).focus();
     act(btn, () => S.save(w, editing?.id), '승인을 요청했습니다');
   }
+  /* 화면을 새로 그리지 않아 다른 학생 칸에 적던 메모가 지워지지 않는다 */
+  if (e.target.dataset.memo) {
+    const email = e.target.dataset.memo, label = e.target.querySelector('input').value.trim();
+    btn.disabled = true;
+    S.setMemo(email,label).then(() => { const s = studs.find(x => x.email===email); if (s) s.label = label; toast('메모를 저장했습니다'); }, x => { console.error(x); toast(explain(x)); }).finally(() => btn.disabled = false);
+  }
   if (e.target.id==='sf') {
-    const l = $('s_list').value.split('\n').map(x => x.trim()).filter(Boolean).map(x => { const [m,...r] = x.split(','); return {email:m.trim().toLowerCase(), label:r.join(',').trim().slice(0,40)}; });
+    const l = $('s_list').value.split('\n').map(x => x.trim()).filter(Boolean).map(x => { const [m,...r] = x.split(','); return {email:m.trim().toLowerCase(), label:r.join(',').trim().slice(0,100)}; });
     const wrong = l.find(s => !/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(s.email));
     const m = !l.length ? '구글 계정을 적어 주세요.' : wrong ? `이메일 형식을 확인해 주세요: ${wrong.email}` : l.length>200 ? '한 번에 200명까지 등록할 수 있습니다.' : !$('s_ok').checked ? '보호자 동의 확인에 표시해 주세요.' : '';
     $('smsg').textContent = m; if (m) return;
